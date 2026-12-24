@@ -12,6 +12,8 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: non
 #load { position: fixed; inset: 0; display: grid; place-content: center; gap: 12px; text-align: center; background: #101216; padding: 24px; }
 #bar { width: 220px; height: 6px; background: #333; border-radius: 3px; overflow: hidden; margin: auto; }
 #fill { width: 0; height: 100%; background: #ff9e33; }
+#fill.busy { animation: busy 1.4s ease-in-out infinite alternate; will-change: transform; }
+@keyframes busy { from { transform: translateX(0); } to { transform: translateX(233%); } }
 </style>
 </head>
 <body>
@@ -22,6 +24,16 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: non
 // Unity 6.7: the touch handlers are not wrapped for WebAssembly stack switching and stop the player on the first
 // touch in browsers that support it. Without it Unity takes the path it uses in Safari and Firefox.
 try { delete WebAssembly.promising; delete WebAssembly.Suspending; } catch (e) { }
+// Notices when the lighting shaders are used for the first time: only then the scene is on its way.
+let lightingSeen = false;
+if (window.WebGL2RenderingContext) {
+  const original = WebGL2RenderingContext.prototype.shaderSource;
+  WebGL2RenderingContext.prototype.shaderSource = function (shader, source) {
+    if (!lightingSeen && source.includes("_GIReflectMode"))
+      lightingSeen = true;
+    return original.call(this, shader, source);
+  };
+}
 </script>
 <script src="Build/WorldGI_WebGL.loader.js?v=a671ef76d3"></script>
 <script>
@@ -72,7 +84,23 @@ Promise.all(files.map(load)).then(([dataUrl, frameworkUrl, codeUrl]) => {
     devicePixelRatio: Math.min(window.devicePixelRatio || 1, Number(query.get("dpr")) || 2),
     showBanner: (message, type) => { if (type === "error") { text.textContent = message; document.getElementById("load").style.display = "grid"; } }
   }, p => { fill.style.width = 85 + 15 * p + "%"; });
-}).then(() => { document.getElementById("load").style.display = "none"; })
+}).then(() => new Promise(done => {
+  // The first visit compiles the shaders, which stops the page for some seconds. Stay here until the image runs.
+  text.textContent = "Preparo la grafica (solo la prima volta può richiedere qualche secondo)";
+  fill.style.width = "30%";
+  fill.classList.add("busy"); // moved by the compositor, so it goes on while the page is blocked
+  const begin = performance.now();
+  let last = begin, smooth = 0;
+  const step = now => {
+    smooth = lightingSeen && now - last > 250 && now - begin < 45000 ? 0 : smooth + 1;
+    last = now;
+    if ((smooth >= 12 && (lightingSeen || now - begin > 15000)) || now - begin > 60000)
+      done();
+    else
+      requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+})).then(() => { document.getElementById("load").style.display = "none"; })
   .catch(e => { text.textContent = String(e); });
 </script>
 </body>
