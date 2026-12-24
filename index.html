@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>World GI</title>
+<style>
+html, body { margin: 0; height: 100%; background: #101216; color: #fff; font: 15px system-ui, sans-serif; overflow: hidden; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; }
+#load { position: fixed; inset: 0; display: grid; place-content: center; gap: 12px; text-align: center; background: #101216; padding: 24px; }
+#bar { width: 220px; height: 6px; background: #333; border-radius: 3px; overflow: hidden; margin: auto; }
+#fill { width: 0; height: 100%; background: #ff9e33; }
+</style>
+</head>
+<body>
+<canvas id="unity-canvas" tabindex="-1"></canvas>
+<div id="load"><b>World GI</b><div id="bar"><div id="fill"></div></div><span id="text">Caricamento (circa 32 MB)</span>
+<small style="opacity:.55;margin-top:28px;line-height:1.5">Sponza: Frank Meinl, Crytek, CC BY 3.0<br>Conversione Unity: Kristijonas Jalnionis. Texture ridotte.</small></div>
+<script>
+// Unity 6.7: the touch handlers are not wrapped for WebAssembly stack switching and stop the player on the first
+// touch in browsers that support it. Without it Unity takes the path it uses in Safari and Firefox.
+try { delete WebAssembly.promising; delete WebAssembly.Suspending; } catch (e) { }
+</script>
+<script src="Build/WorldGI_WebGL.loader.js?v=8711823da5"></script>
+<script>
+const query = new URLSearchParams(location.search);
+const text = document.getElementById("text");
+const fill = document.getElementById("fill");
+const files = [
+  ["Build/WorldGI_WebGL.data.gz", "application/octet-stream"],
+  ["Build/WorldGI_WebGL.framework.js.gz", "application/javascript"],
+  ["Build/WorldGI_WebGL.wasm.gz", "application/wasm"]
+];
+const total = 31976757;
+let received = 0;
+
+// Static hosts such as GitHub Pages send .gz files as they are, so they are unpacked here.
+async function load([url, type]) {
+  const response = await fetch(url + "?v=8711823da5");
+  if (!response.ok)
+    throw new Error(url + ": " + response.status);
+  const reader = response.body.getReader();
+  const parts = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done)
+      break;
+    parts.push(value);
+    received += value.length;
+    const share = Math.min(received / total, 1);
+    fill.style.width = 85 * share + "%";
+    text.textContent = Math.round(share * total / 1e6) + " di " + Math.round(total / 1e6) + " MB";
+  }
+  let blob = new Blob(parts, { type });
+  const start = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+  if (start[0] === 0x1f && start[1] === 0x8b)
+    blob = await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip")), { headers: { "Content-Type": type } }).blob();
+  return URL.createObjectURL(new Blob([blob], { type }));
+}
+
+Promise.all(files.map(load)).then(([dataUrl, frameworkUrl, codeUrl]) => {
+  text.textContent = "Avvio...";
+  return createUnityInstance(document.getElementById("unity-canvas"), {
+    dataUrl, frameworkUrl, codeUrl,
+    streamingAssetsUrl: "StreamingAssets",
+    companyName: "WorldGI",
+    productName: "World GI",
+    productVersion: "1.0",
+    cacheControl: () => "no-store",
+    devicePixelRatio: Math.min(window.devicePixelRatio || 1, Number(query.get("dpr")) || 2),
+    showBanner: (message, type) => { if (type === "error") { text.textContent = message; document.getElementById("load").style.display = "grid"; } }
+  }, p => { fill.style.width = 85 + 15 * p + "%"; });
+}).then(() => { document.getElementById("load").style.display = "none"; })
+  .catch(e => { text.textContent = String(e); });
+</script>
+</body>
+</html>
